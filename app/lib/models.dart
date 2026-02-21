@@ -23,6 +23,26 @@ class TimerSlot {
 
   static const _omit = Object();
 
+  /// For persistence: only id, interval, phrase, voice (no running state).
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'intervalTotalSeconds': intervalTotalSeconds,
+        'customPhrase': customPhrase,
+        'voiceId': voiceId,
+      };
+
+  static TimerSlot fromJson(Map<String, dynamic> json) {
+    return TimerSlot(
+      id: json['id'] as String,
+      intervalTotalSeconds: (json['intervalTotalSeconds'] as num?)?.toInt() ?? 300,
+      customPhrase: json['customPhrase'] as String?,
+      voiceId: json['voiceId'] as String?,
+      isRunning: false,
+      count: 0,
+      nextAlertAt: null,
+    );
+  }
+
   TimerSlot copyWith({
     String? id,
     int? intervalTotalSeconds,

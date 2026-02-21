@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models.dart';
+import 'storage.dart';
 
 void main() {
   runApp(const MainApp());
@@ -124,12 +125,33 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loadSaved();
     if (Platform.isWindows) {
       getWindowsVoices().then((v) {
         if (mounted) setState(() => _windowsVoices = v);
       });
     }
     _ensureAtLeastOneSlot();
+  }
+
+  Future<void> _loadSaved() async {
+    final data = await load();
+    if (!mounted) return;
+    setState(() {
+      _isPaid = data.isPaid;
+      _intervalTotalSecondsFree = data.freeIntervalSeconds;
+      if (data.slots.isNotEmpty) {
+        _slots.clear();
+        _slots.addAll(data.slots);
+        for (final s in _slots) {
+          final match = RegExp(r'slot_(\d+)').firstMatch(s.id);
+          if (match != null) {
+            final n = int.tryParse(match.group(1)!);
+            if (n != null && n >= _slotIdCounter) _slotIdCounter = n + 1;
+          }
+        }
+      }
+    });
   }
 
   void _ensureAtLeastOneSlot() {
@@ -145,9 +167,15 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _countdownTimer?.cancel();
-    for (final t in _periodicTimers.values) t.cancel();
-    for (final t in _countdownTimers.values) t.cancel();
-    for (final c in _phraseControllers.values) c.dispose();
+    for (final t in _periodicTimers.values) {
+      t.cancel();
+    }
+    for (final t in _countdownTimers.values) {
+      t.cancel();
+    }
+    for (final c in _phraseControllers.values) {
+      c.dispose();
+    }
     _phraseControllers.clear();
     super.dispose();
   }
@@ -277,8 +305,12 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     if (m == 0) return s == 1 ? '1 second done' : '$s seconds done';
     if (s == 0) return m == 1 ? '1 minute done' : '$m minutes done';
     final parts = <String>[];
-    if (m == 1) parts.add('1 minute'); else if (m > 0) parts.add('$m minutes');
-    if (s == 1) parts.add('1 second'); else if (s > 0) parts.add('$s seconds');
+    if (m == 1) {
+      parts.add('1 minute');
+    } else if (m > 0) parts.add('$m minutes');
+    if (s == 1) {
+      parts.add('1 second');
+    } else if (s > 0) parts.add('$s seconds');
     return '${parts.join(' ')} done';
   }
 
@@ -303,6 +335,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     setState(() {
       _slots.add(TimerSlot(id: 'slot_${_slotIdCounter++}', intervalTotalSeconds: 300));
     });
+    saveSlots(_slots);
   }
 
   void _removePaidTimer(String id) {
@@ -311,6 +344,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
     _phraseControllers.remove(id);
     setState(() => _slots.removeWhere((s) => s.id == id));
     _ensureAtLeastOneSlot();
+    saveSlots(_slots);
   }
 
   static const _omit = Object();
@@ -325,6 +359,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
       if (!identical(voiceId, _omit)) next = next.copyWith(voiceId: voiceId as String?);
       _slots[idx] = next;
     });
+    saveSlots(_slots);
   }
 
   @override
@@ -349,8 +384,10 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                       _slots.add(TimerSlot(id: 'slot_${_slotIdCounter++}', intervalTotalSeconds: 300));
                     }
                     setState(() => _isPaid = v);
+                    saveIsPaid(v);
+                    if (v) saveSlots(_slots);
                   },
-                  activeColor: Colors.amber,
+                  activeThumbColor: Colors.amber,
                 ),
                 const SizedBox(width: 8),
                 Text('Paid', style: TextStyle(color: _isPaid ? Colors.amber : Colors.white54, fontSize: 14)),
@@ -393,7 +430,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                 return FilterChip(
                   label: Text('${sec ~/ 60} min'),
                   selected: selected,
-                  onSelected: (_) => setState(() => _intervalTotalSecondsFree = sec.clamp(minTotalSecondsFree, maxTotalSeconds)),
+                  onSelected: (_) {
+                    final next = sec.clamp(minTotalSecondsFree, maxTotalSeconds);
+                    setState(() => _intervalTotalSecondsFree = next);
+                    saveFreeInterval(next);
+                  },
                   selectedColor: Colors.amber.withValues(alpha: 0.35),
                   checkmarkColor: Colors.amber,
                   labelStyle: TextStyle(fontWeight: selected ? FontWeight.w600 : FontWeight.normal, color: selected ? Colors.amber : null),
@@ -407,7 +448,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                 IconButton.filled(
                   onPressed: _intervalTotalSecondsFree <= minTotalSecondsFree
                       ? null
-                      : () => setState(() => _intervalTotalSecondsFree = (_intervalTotalSecondsFree - 60).clamp(minTotalSecondsFree, maxTotalSeconds)),
+                      : () {
+                          final next = (_intervalTotalSecondsFree - 60).clamp(minTotalSecondsFree, maxTotalSeconds);
+                          setState(() => _intervalTotalSecondsFree = next);
+                          saveFreeInterval(next);
+                        },
                   icon: const Icon(Icons.remove),
                   style: IconButton.styleFrom(backgroundColor: Colors.white12, foregroundColor: Colors.white, minimumSize: const Size(48, 48)),
                 ),
@@ -428,7 +473,11 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                 IconButton.filled(
                   onPressed: _intervalTotalSecondsFree >= maxTotalSeconds
                       ? null
-                      : () => setState(() => _intervalTotalSecondsFree = (_intervalTotalSecondsFree + 60).clamp(minTotalSecondsFree, maxTotalSeconds)),
+                      : () {
+                          final next = (_intervalTotalSecondsFree + 60).clamp(minTotalSecondsFree, maxTotalSeconds);
+                          setState(() => _intervalTotalSecondsFree = next);
+                          saveFreeInterval(next);
+                        },
                   icon: const Icon(Icons.add),
                   style: IconButton.styleFrom(backgroundColor: Colors.white12, foregroundColor: Colors.white, minimumSize: const Size(48, 48)),
                 ),
@@ -617,7 +666,7 @@ class _TimerScreenState extends State<TimerScreen> with WidgetsBindingObserver {
                 Text('Voice', style: Theme.of(context).textTheme.labelMedium?.copyWith(color: Colors.white70)),
                 const SizedBox(height: 4),
                 DropdownButtonFormField<String>(
-                  value: slot.voiceId != null && _windowsVoices.contains(slot.voiceId) ? slot.voiceId : null,
+                  initialValue: slot.voiceId != null && _windowsVoices.contains(slot.voiceId) ? slot.voiceId : null,
                   decoration: InputDecoration(
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     filled: true,
